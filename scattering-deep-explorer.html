@@ -1,0 +1,1419 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+<meta charset="UTF-8">
+<title>Scattering from a Rigid Body — Deep Visual Explanation</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',sans-serif;background:#0d0d0d;color:#d4d4d4;overflow:hidden}
+#app{display:flex;width:100vw;height:100vh}
+#panel{width:440px;min-width:440px;background:#1a1a1a;overflow-y:auto;padding:14px;border-right:2px solid #333;font-size:13px}
+#panel h1{font-size:16px;color:#4fc3f7;margin-bottom:6px;text-align:center}
+.section{font-size:12px;color:#81c784;margin:14px 0 4px;border-bottom:1px solid #333;padding-bottom:3px;text-transform:uppercase;letter-spacing:1px}
+.sg{margin:5px 0}
+.sg label{display:flex;justify-content:space-between;font-size:12px;color:#aaa;align-items:center}
+.sg input[type=range]{width:100%;accent-color:#4fc3f7}
+.sg .val{color:#4fc3f7;font-weight:bold;font-family:monospace;min-width:60px;text-align:right}
+.explain{background:#111;border:1px solid #333;border-radius:6px;padding:10px;margin:8px 0;font-size:12px;line-height:1.7;direction:rtl}
+.explain .he{color:#d4d4d4}
+.explain .math{color:#ce93d8;direction:ltr;display:block;text-align:center;margin:4px 0;font-family:monospace}
+.explain .key{color:#ffee00;font-weight:bold}
+.explain .hl{color:#4fc3f7}
+.step-tabs{display:flex;gap:3px;margin:8px 0;flex-wrap:wrap}
+.step-tabs button{background:#222;color:#aaa;border:1px solid #444;padding:5px 10px;border-radius:4px;cursor:pointer;font-size:11px;flex:1;min-width:60px}
+.step-tabs button.active{background:#4fc3f7;color:#000;font-weight:bold}
+select{background:#222;color:#d4d4d4;border:1px solid #444;padding:5px;width:100%;border-radius:4px;font-size:12px;margin:4px 0}
+.info-box{background:#0a0a0a;border:1px solid #333;border-radius:6px;padding:8px;margin:8px 0;font-family:monospace;font-size:11px;line-height:1.6;white-space:pre-wrap}
+.info-box .lbl{color:#888}
+.info-box .v{color:#4fc3f7}
+canvas{display:block;width:100%;height:100%}
+#cv-wrap{flex:1;position:relative;background:#0a0a0a}
+.tab-group-label{font-size:10px;color:#555;margin:6px 0 2px;text-transform:uppercase;letter-spacing:1px}
+</style>
+</head>
+<body>
+<div id="app">
+<div id="panel">
+<h1>פיזור — הסבר עמוק + dσ/dΩ</h1>
+
+<div class="tab-group-label">פיזור מגוף קשיח</div>
+<div class="step-tabs" id="step-tabs"></div>
+
+<div class="tab-group-label">חתך דיפרנציאלי dσ/dΩ</div>
+<div class="step-tabs" id="step-tabs-b"></div>
+
+<div id="step-explain"></div>
+
+<div class="section">פרמטרים</div>
+<div id="controls"></div>
+
+<div class="section">מידע</div>
+<div class="info-box" id="info"></div>
+</div>
+<div id="cv-wrap"><canvas id="cv"></canvas></div>
+</div>
+
+<script>
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+let W,H;
+function resize(){
+  const wr=document.getElementById('cv-wrap');
+  cv.width=wr.clientWidth*devicePixelRatio;
+  cv.height=wr.clientHeight*devicePixelRatio;
+  cv.style.width=wr.clientWidth+'px';
+  cv.style.height=wr.clientHeight+'px';
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  W=wr.clientWidth; H=wr.clientHeight;
+}
+window.addEventListener('resize',resize);
+
+// ===== STATE =====
+let step=0; // 0-6: original steps, 7-11: new dσ/dΩ steps
+const st={
+  b:0.6, a:1.2, c:1.5, func:0, animT:0,
+  // New state for dσ/dΩ tabs
+  k:1.0,       // potential strength
+  E:0.5,       // kinetic energy
+  nTraj:20,    // number of trajectories
+  showPlot:true,
+  attractive:false,
+  animPhase:0,
+};
+let lastT=0;
+
+// ===== STEPS =====
+const stepsA=[
+  {label:'1. מה המצב?', id:'setup'},
+  {label:'2. משטח f(z)', id:'surface'},
+  {label:'3. משיק ונורמל', id:'tangent'},
+  {label:'4. חוק ההחזרה', id:'reflection'},
+  {label:'5. זווית פיזור χ', id:'chi'},
+  {label:'6. dσ/dΩ', id:'cross'},
+  {label:'אינטראקטיבי', id:'interactive'},
+];
+const stepsB=[
+  {label:'dσ/dΩ — מה זה?', id:'dsdo_what'},
+  {label:'למה הנוסחה?', id:'dsdo_why'},
+  {label:'פוטנציאל דוחה', id:'dsdo_rep'},
+  {label:'פוטנציאל מושך', id:'dsdo_att'},
+  {label:'השוואה', id:'dsdo_compare'},
+];
+
+// ===== BUILD UI =====
+function buildUI(){
+  // Group A tabs (original)
+  const tabDivA=document.getElementById('step-tabs');
+  stepsA.forEach((s,i)=>{
+    const btn=document.createElement('button');
+    btn.textContent=s.label;
+    btn.onclick=()=>{step=i; updateUI();};
+    tabDivA.appendChild(btn);
+  });
+
+  // Group B tabs (new dσ/dΩ)
+  const tabDivB=document.getElementById('step-tabs-b');
+  stepsB.forEach((s,i)=>{
+    const btn=document.createElement('button');
+    btn.textContent=s.label;
+    btn.onclick=()=>{step=7+i; updateUI();};
+    tabDivB.appendChild(btn);
+  });
+
+  // Controls
+  const ctrl=document.getElementById('controls');
+
+  // Original controls (always shown for steps 0-6)
+  const origCtrl=document.createElement('div');origCtrl.id='orig-ctrl';
+  mkSlider(origCtrl,'b / c (normalized)',0.05,0.95,st.b,0.01,v=>{st.b=v;});
+  const sel=document.createElement('select');
+  sel.innerHTML='<option value="0">f(z) = c·sin(z/a)</option><option value="1">f(z) = c − a²/z</option>';
+  sel.onchange=()=>{st.func=parseInt(sel.value);};
+  origCtrl.appendChild(sel);
+  mkSlider(origCtrl,'a',0.3,3,st.a,0.01,v=>{st.a=v;});
+  mkSlider(origCtrl,'c',0.3,3,st.c,0.01,v=>{st.c=v;});
+  ctrl.appendChild(origCtrl);
+
+  // New controls for dσ/dΩ tabs
+  const newCtrl=document.createElement('div');newCtrl.id='new-ctrl';newCtrl.style.display='none';
+  mkSlider(newCtrl,'k (חוזק פוטנציאל)',0.1,5,st.k,0.05,v=>{st.k=v;});
+  mkSlider(newCtrl,'E (אנרגיה קינטית)',0.1,3,st.E,0.05,v=>{st.E=v;});
+  mkSlider(newCtrl,'N (מסלולים)',5,40,st.nTraj,1,v=>{st.nTraj=Math.round(v);});
+  ctrl.appendChild(newCtrl);
+
+  updateUI();
+}
+
+function mkSlider(parent,label,min,max,val,step,cb){
+  const sg=document.createElement('div');sg.className='sg';
+  const lbl=document.createElement('label');
+  const sp=document.createElement('span');sp.textContent=label;
+  const vsp=document.createElement('span');vsp.className='val';vsp.textContent=val.toFixed(2);
+  lbl.appendChild(sp);lbl.appendChild(vsp);
+  const inp=document.createElement('input');
+  inp.type='range';inp.min=min;inp.max=max;inp.step=step;inp.value=val;
+  inp.oninput=()=>{const v=parseFloat(inp.value);vsp.textContent=v.toFixed(2);cb(v);};
+  sg.appendChild(lbl);sg.appendChild(inp);
+  parent.appendChild(sg);
+}
+
+function updateUI(){
+  // Highlight active step in group A
+  document.querySelectorAll('#step-tabs button').forEach((b,i)=>b.classList.toggle('active',i===step));
+  // Highlight active step in group B
+  document.querySelectorAll('#step-tabs-b button').forEach((b,i)=>b.classList.toggle('active',i===(step-7)));
+
+  // Toggle controls
+  const isNew=step>=7;
+  document.getElementById('orig-ctrl').style.display=isNew?'none':'block';
+  document.getElementById('new-ctrl').style.display=isNew?'block':'none';
+
+  // Update explanation
+  const exDiv=document.getElementById('step-explain');
+  exDiv.innerHTML = getExplanation(step);
+}
+
+function getExplanation(s){
+  const explanations = [
+    // Step 0: Setup
+    `<div class="explain">
+<span class="he"><span class="key">מה קורה כאן?</span></span>
+<span class="he">יש לנו גוף קשיח שנוצר מסיבוב הפונקציה</span>
+<span class="math">f(z)</span>
+<span class="he">סביב ציר ה-z. חלקיקים נעים <span class="hl">במקביל לציר z</span> ופוגעים בגוף.</span>
+<span class="he"></span>
+<span class="he"><span class="key">פרמטר הפגיעה b</span> = המרחק של החלקיק מציר z.</span>
+<span class="he">חלקיק שמגיע בגובה b פוגע בנקודה שבה</span>
+<span class="math">f(z) = b</span>
+<span class="he">כלומר: הגובה של המשטח שווה לגובה החלקיק.</span>
+<span class="he"></span>
+<span class="he">כחול = חלקיק נכנס | אדום = חלקיק יוצא</span>
+</div>`,
+
+    // Step 1: Surface
+    `<div class="explain">
+<span class="he"><span class="key">הפונקציה f(z) מגדירה את צורת הגוף</span></span>
+<span class="he"></span>
+<span class="he">לכל z, הרדיוס של הגוף הוא</span>
+<span class="math">f(z)</span>
+<span class="he">כשמסתכלים מהצד, רואים את <span class="hl">עקומת המשטח</span>.</span>
+<span class="he"></span>
+<span class="he"><span class="key">הנגזרת f'(z)</span> אומרת כמה תלול המשטח בכל נקודה.</span>
+<span class="he">אם f'(z) גדול = המשטח תלול</span>
+<span class="he">אם f'(z) = 0 = המשטח אופקי</span>
+<span class="he"></span>
+<span class="he">הנגזרת היא <span class="hl">השיפוע של המשיק</span> למשטח.</span>
+</div>`,
+
+    // Step 2: Tangent & Normal
+    `<div class="explain">
+<span class="he"><span class="key">בנקודת הפגיעה — משיק ונורמל</span></span>
+<span class="he"></span>
+<span class="he">המשיק (tangent) = הקו שנוגע במשטח בנקודה.</span>
+<span class="he">השיפוע שלו הוא</span>
+<span class="math">tan(β) = f'(z)</span>
+<span class="he">כלומר <span class="hl">β = הזווית בין המשיק לציר z</span>.</span>
+<span class="he"></span>
+<span class="he">הנורמל (normal) = ניצב למשיק, מצביע החוצה.</span>
+<span class="he">הנורמל הוא <span class="hl">בזווית 90° מהמשיק</span>.</span>
+<span class="he"></span>
+<span class="he">β היא הזווית המרכזית! הכל נגזר ממנה.</span>
+</div>`,
+
+    // Step 3: Reflection
+    `<div class="explain">
+<span class="he"><span class="key">חוק ההחזרה — בדיוק כמו מראה!</span></span>
+<span class="he"></span>
+<span class="he">כשחלקיק פוגע במשטח קשיח, הוא <span class="hl">מוחזר כמו אור ממראה</span>:</span>
+<span class="he"><span class="key">זווית הפגיעה = זווית ההחזרה</span> (ביחס לנורמל)</span>
+<span class="he"></span>
+<span class="he">הקרן הנכנסת מקבילה ל-z, אז הזווית שלה מהנורמל היא:</span>
+<span class="math">α = 90° − β</span>
+<span class="he">הקרן המוחזרת יוצאת בזווית α מהצד השני של הנורמל.</span>
+<span class="he"></span>
+<span class="he">הנורמל משחק תפקיד של "ציר הסימטריה" של ההחזרה.</span>
+</div>`,
+
+    // Step 4: Chi
+    `<div class="explain">
+<span class="he"><span class="key">זווית הפיזור χ — הזווית בין נכנס ליוצא</span></span>
+<span class="he"></span>
+<span class="he">חלקיק נכנס <span class="hl">מקביל ל-z</span>. חלקיק יוצא בכיוון אחר.</span>
+<span class="he"><span class="key">χ = הזווית בין הכיוון הנכנס לכיוון היוצא</span>.</span>
+<span class="he"></span>
+<span class="he">חישוב:</span>
+<span class="he">הזווית בין הקרן הנכנסת לנורמל =</span>
+<span class="math">90° − β</span>
+<span class="he">ההחזרה סימטרית סביב הנורמל, אז:</span>
+<span class="math">χ = 2β</span>
+<span class="he"></span>
+<span class="he">כלומר: <span class="key">tan(χ/2) = tan(β) = f'(z)</span></span>
+<span class="he">זו הנוסחה המרכזית!</span>
+</div>`,
+
+    // Step 5: Cross section
+    `<div class="explain">
+<span class="he"><span class="key">חתך עבור דיפרנציאלי dσ/dΩ</span></span>
+<span class="he"></span>
+<span class="he">מנוסחה (43) בדף נוסחאות:</span>
+<span class="math">dσ/dΩ = (b / sin χ) · |db/dχ|</span>
+<span class="he"></span>
+<span class="he"><span class="hl">המשמעות:</span> כמה "שטח כניסה" db מתורגם ל"שטח יציאה" dχ.</span>
+<span class="he"></span>
+<span class="he"><span class="key">שלבי החישוב:</span></span>
+<span class="he">1. מ-f(z)=b למצוא z כפונקציה של b</span>
+<span class="he">2. מ-tan(χ/2)=f'(z) למצוא χ כפונקציה של z (ולכן של b)</span>
+<span class="he">3. להפוך: b כפונקציה של χ</span>
+<span class="he">4. לגזור |db/dχ|</span>
+<span class="he">5. להציב בנוסחה</span>
+</div>`,
+
+    // Step 6: Interactive
+    `<div class="explain">
+<span class="he"><span class="key">מצב אינטראקטיבי — שחק עם הפרמטרים!</span></span>
+<span class="he"></span>
+<span class="he">שנה את b ותראה איך זווית הפיזור משתנה</span>
+<span class="he">שנה a ו-c ותראה איך צורת המשטח משתנה</span>
+<span class="he">החלף בין שני סוגי הפונקציות</span>
+<span class="he"></span>
+<span class="he">שים לב:</span>
+<span class="he">b קטן (קרוב לציר) → פגיעה במקום תלול → χ גדול</span>
+<span class="he">b גדול (קרוב לשפה) → פגיעה במקום שטוח → χ קטן</span>
+</div>`,
+
+    // ===== NEW TABS =====
+
+    // Step 7: dσ/dΩ — מה זה?
+    `<div class="explain">
+<span class="he"><span class="key">dσ/dΩ — מה המשמעות?</span></span>
+<span class="he"></span>
+<span class="he">דמיין קרן של חלקיקים מקבילים פוגעת בגוף מפזר.</span>
+<span class="he"></span>
+<span class="he"><span class="key">שטח כניסה dσ</span> = טבעת אנולרית:</span>
+<span class="math">dσ = 2π · b · db</span>
+<span class="he">חלקיקים שנכנסים בטווח [b, b+db] עוברים דרך טבעת זו.</span>
+<span class="he"></span>
+<span class="he"><span class="key">זווית מוצא dΩ</span> = קונוס מוצק:</span>
+<span class="math">dΩ = 2π · sin(χ) · dχ</span>
+<span class="he">כל החלקיקים האלה יוצאים לאזור זווית זה.</span>
+<span class="he"></span>
+<span class="he"><span class="hl">היחס dσ/dΩ מודד:</span></span>
+<span class="he">כמה "שטח כניסה" מתאים לכל "יחידת זווית יציאה"</span>
+<span class="math">dσ/dΩ = dσ / dΩ = (2π b db) / (2π sinχ dχ) = (b/sinχ)|db/dχ|</span>
+<span class="he">הוויזואליזציה: הטבעת הצהובה = dσ, הקונוס הכחול = dΩ</span>
+</div>`,
+
+    // Step 8: למה הנוסחה?
+    `<div class="explain">
+<span class="he"><span class="key">למה הנוסחה dσ/dΩ = (b/sinχ)|db/dχ| ?</span></span>
+<span class="he"></span>
+<span class="he"><span class="hl">שני חלקים בנוסחה:</span></span>
+<span class="he"></span>
+<span class="he"><span class="key">חלק 1: b/sinχ</span></span>
+<span class="he">זה גיאומטריה של טבעת מול קונוס.</span>
+<span class="he">שטח הטבעת:</span>
+<span class="math">dσ = 2π b db</span>
+<span class="he">שטח הקונוס:</span>
+<span class="math">dΩ = 2π sinχ dχ</span>
+<span class="he">היחס נותן b/sinχ.</span>
+<span class="he"></span>
+<span class="he"><span class="key">חלק 2: |db/dχ|</span></span>
+<span class="he">זה "מקדם דחיסה" — כמה db מתאים ל-dχ אחד.</span>
+<span class="he">אם |db/dχ| גדול: ה-b משתנה מעט כשχ משתנה הרבה.</span>
+<span class="he">→ הרבה b-ים שולחים לאותה זווית → dσ/dΩ גדול</span>
+<span class="he"></span>
+<span class="he"><span class="key">האנלוגיה:</span></span>
+<span class="he">כמו עדשה — עדשה מרכזת הרבה שטח לנקודה אחת.</span>
+<span class="he">שם |db/dχ| → ∞ = "זווית קשת" (rainbow angle)</span>
+</div>`,
+
+    // Step 9: פוטנציאל דוחה (Rutherford)
+    `<div class="explain">
+<span class="he"><span class="key">פיזור רות'רפורד — פוטנציאל קולומב דוחה</span></span>
+<span class="he"></span>
+<span class="he">פוטנציאל:</span>
+<span class="math">V(r) = k/r  (k > 0, דוחה)</span>
+<span class="he">הקשר בין b לχ (Rutherford):</span>
+<span class="math">b = (k/2E) · cot(χ/2)</span>
+<span class="he"></span>
+<span class="he"><span class="key">נוסחת רות'רפורד המפורסמת:</span></span>
+<span class="math">dσ/dΩ = (k/4E)² / sin⁴(χ/2)</span>
+<span class="he"></span>
+<span class="he"><span class="hl">תובנות פיזיקליות:</span></span>
+<span class="he">χ → 0 (קדמי): dσ/dΩ → ∞</span>
+<span class="he">סיבה: b גדול מאוד → הרבה שטח כניסה → פיזור קדמי גדול</span>
+<span class="he"></span>
+<span class="he">χ = π (אחורי): dσ/dΩ = (k/4E)²</span>
+<span class="he">פגיעה ישירה — פיזור אחורי מוגדר היטב</span>
+<span class="he"></span>
+<span class="he">שנה k ו-E עם הסליידרים וראה את ההשפעה!</span>
+</div>`,
+
+    // Step 10: פוטנציאל מושך
+    `<div class="explain">
+<span class="he"><span class="key">פוטנציאל מושך — V(r) = -k/r</span></span>
+<span class="he"></span>
+<span class="he">הפוטנציאל:</span>
+<span class="math">V(r) = -k/r  (k > 0, מושך)</span>
+<span class="he">כמו כבידה. החלקיק נמשך לכיוון המרכז.</span>
+<span class="he"></span>
+<span class="he">הקשר b-χ <span class="hl">שונה לחלוטין</span>:</span>
+<span class="math">b = (k/2E) · cot(χ/2)  — אך χ שלילי!</span>
+<span class="he">הפיזור הוא לכיוון <span class="key">לפנים</span> (לא אחורה).</span>
+<span class="he"></span>
+<span class="he"><span class="hl">תופעה מיוחדת — rainbow scattering:</span></span>
+<span class="he">עבור פוטנציאל מושך חזק, ישנה זווית שבה</span>
+<span class="math">db/dχ = 0</span>
+<span class="he">שם dσ/dΩ → ∞ = "זווית קשת"</span>
+<span class="he">בדיוק כמו קשת בענן — שברי אור מרוכזים לזווית אחת!</span>
+<span class="he"></span>
+<span class="he">גם "פיזור glory" אפשרי — ריכוז בχ = 0</span>
+</div>`,
+
+    // Step 11: השוואה
+    `<div class="explain">
+<span class="he"><span class="key">השוואה: דוחה מול מושך</span></span>
+<span class="he"></span>
+<span class="he"><span class="hl">צד ימין (כחול) — דוחה:</span></span>
+<span class="he">מסלולים היפרבוליים, מתרחקים מהמרכז</span>
+<span class="math">b(χ) = (k/2E)·cot(χ/2)  — מונוטוני יורד</span>
+<span class="he">b → ∞ כאשר χ → 0</span>
+<span class="he"></span>
+<span class="he"><span class="hl">צד שמאל (אדום) — מושך:</span></span>
+<span class="he">מסלולים היפרבוליים, נמשכים פנימה</span>
+<span class="math">b(χ) = (k/2E)·cot(χ/2) — אך χ שלילי</span>
+<span class="he">הפיזור לכיוון קדמי</span>
+<span class="he"></span>
+<span class="he"><span class="key">ההבדל המרכזי:</span></span>
+<span class="he">בדוחה: b(χ) מונוטוני → dσ/dΩ חלק</span>
+<span class="he">במושך: b(χ) עלול להיות לא-מונוטוני → שיאים ב-dσ/dΩ</span>
+<span class="he">(rainbow angle, glory scattering)</span>
+</div>`,
+  ];
+  return explanations[s] || '';
+}
+
+// ===== DRAWING =====
+function drawArrow(x1,y1,x2,y2,color,lw){
+  const len=Math.hypot(x2-x1,y2-y1);
+  if(len<2)return;
+  ctx.strokeStyle=color;ctx.lineWidth=lw||2;ctx.fillStyle=color;
+  ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+  const a=Math.atan2(y2-y1,x2-x1),hl=Math.min(12,len*0.25);
+  ctx.beginPath();ctx.moveTo(x2,y2);
+  ctx.lineTo(x2-hl*Math.cos(a-0.4),y2-hl*Math.sin(a-0.4));
+  ctx.lineTo(x2-hl*Math.cos(a+0.4),y2-hl*Math.sin(a+0.4));
+  ctx.closePath();ctx.fill();
+}
+function dot(x,y,r,c){ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+function dashed(x1,y1,x2,y2,c,lw){
+  ctx.strokeStyle=c;ctx.lineWidth=lw||1;ctx.setLineDash([6,4]);
+  ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);
+}
+function txt(text,x,y,c,align,font){
+  ctx.fillStyle=c||'#aaa';ctx.font=font||'13px monospace';ctx.textAlign=align||'center';
+  ctx.fillText(text,x,y);ctx.textAlign='left';
+}
+function drawArc(cx,cy,r,a1,a2,color,lw){
+  ctx.strokeStyle=color;ctx.lineWidth=lw||1.5;
+  ctx.beginPath();ctx.arc(cx,cy,r,a1,a2);ctx.stroke();
+}
+
+// Rainbow color from index 0-1
+function rainbowColor(t, alpha){
+  const h=t*270; // 0=red, 270=violet
+  return `hsla(${h|0},100%,60%,${alpha||1})`;
+}
+
+function frame(t){
+  const dt=(t-lastT)/1000; lastT=t;
+  if(dt>0&&dt<0.5){
+    st.animT+=dt;
+    st.animPhase=(st.animPhase+dt*0.4)%1;
+  }
+  resize();
+  ctx.clearRect(0,0,W,H);
+  if(step<=6) drawOriginal();
+  else drawNew(step-7);
+  requestAnimationFrame(frame);
+}
+
+// ============================================================
+// ORIGINAL DRAW (steps 0-6)
+// ============================================================
+function drawOriginal(){
+  const {b,a,c,func,animT}=st;
+  const bAbs=b*c;
+
+  const sceneCx=W*0.42, sceneCy=H*0.42;
+  const sc=Math.min(W*0.12,H*0.15);
+
+  const f=z=>func===0?c*Math.sin(z/a):Math.max(0,c-a*a/z);
+  const fp=z=>func===0?(c/a)*Math.cos(z/a):a*a/(z*z);
+  const zMin=func===0?0:a*a/c+0.01;
+  const zMax=func===0?Math.PI*a:a*a/c+5*a;
+
+  ctx.strokeStyle='#333';ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(sceneCx-20,sceneCy);ctx.lineTo(sceneCx+zMax*sc+40,sceneCy);ctx.stroke();
+  drawArrow(sceneCx-20,sceneCy,sceneCx+zMax*sc+40,sceneCy,'#555',1);
+  txt('z',sceneCx+zMax*sc+50,sceneCy+4,'#888','left','14px monospace');
+
+  ctx.fillStyle='#ffffff08';
+  ctx.beginPath();
+  ctx.moveTo(sceneCx+zMin*sc,sceneCy);
+  for(let i=0;i<=400;i++){
+    const z=zMin+(zMax-zMin)*i/400;
+    const fv=f(z);if(fv<0)continue;
+    ctx.lineTo(sceneCx+z*sc,sceneCy-fv*sc);
+  }
+  for(let i=400;i>=0;i--){
+    const z=zMin+(zMax-zMin)*i/400;
+    const fv=f(z);if(fv<0)continue;
+    ctx.lineTo(sceneCx+z*sc,sceneCy+fv*sc);
+  }
+  ctx.closePath();ctx.fill();
+
+  ctx.strokeStyle='#aaa';ctx.lineWidth=2.5;
+  ctx.beginPath();
+  for(let i=0;i<=400;i++){
+    const z=zMin+(zMax-zMin)*i/400;
+    const fv=f(z);if(fv<0)continue;
+    const sx=sceneCx+z*sc,sy=sceneCy-fv*sc;
+    if(i===0)ctx.moveTo(sx,sy);else ctx.lineTo(sx,sy);
+  }
+  ctx.stroke();
+  ctx.strokeStyle='#aaa66';ctx.lineWidth=1.5;
+  ctx.beginPath();
+  for(let i=0;i<=400;i++){
+    const z=zMin+(zMax-zMin)*i/400;
+    const fv=f(z);if(fv<0)continue;
+    ctx.lineTo(sceneCx+z*sc,sceneCy+fv*sc);
+  }
+  ctx.stroke();
+
+  const labelZ=zMin+(zMax-zMin)*0.6;
+  const labelF=f(labelZ);
+  txt(func===0?'f(z) = c·sin(z/a)':'f(z) = c − a²/z',
+    sceneCx+labelZ*sc, sceneCy-labelF*sc-15,'#aaa','center','11px monospace');
+
+  let zHit=null;
+  if(func===0){
+    if(bAbs<=c && bAbs>0) zHit=a*Math.asin(Math.min(1,bAbs/c));
+  } else {
+    if(bAbs<c && bAbs>0) zHit=a*a/(c-bAbs);
+  }
+
+  if(!zHit||zHit<=0){
+    txt('b > max(f) — no scattering',W/2,H/2+100,'#ff6666','center','16px monospace');
+    document.getElementById('info').innerHTML='<span class="v">No hit — b too large</span>';
+    return;
+  }
+
+  const fHit=f(zHit);
+  const fpHit=fp(zHit);
+  const hitX=sceneCx+zHit*sc, hitY=sceneCy-fHit*sc;
+  const beta=Math.atan(fpHit);
+  const chi=2*beta;
+
+  dashed(sceneCx-80,sceneCy,sceneCx-80,hitY,'#ffee0066',1);
+  dashed(sceneCx-80,hitY,hitX,hitY,'#ffee0022',0.5);
+  ctx.strokeStyle='#ffee00';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(sceneCx-78,sceneCy);ctx.lineTo(sceneCx-85,sceneCy);
+  ctx.lineTo(sceneCx-85,hitY);ctx.lineTo(sceneCx-78,hitY);ctx.stroke();
+  txt(`b = ${bAbs.toFixed(2)}`,sceneCx-100,(sceneCy+hitY)/2,'#ffee00','center','12px monospace');
+
+  const rayLen=120;
+  const particlePhase=(st.animT*0.8)%3;
+  if(step<=6){
+    ctx.strokeStyle='#4488ff';ctx.lineWidth=2.5;
+    ctx.beginPath();ctx.moveTo(sceneCx-rayLen,hitY);ctx.lineTo(hitX,hitY);ctx.stroke();
+    drawArrow(sceneCx-rayLen,hitY,hitX-5,hitY,'#4488ff',2.5);
+    txt('Incoming beam',sceneCx-rayLen/2,hitY-15,'#4488ff','center','11px monospace');
+    txt('(parallel to z)',sceneCx-rayLen/2,hitY-3,'#4488ff','center','10px monospace');
+    if(particlePhase<1.5){
+      const px=sceneCx-rayLen+(rayLen+zHit*sc)*Math.min(1,particlePhase/1.5);
+      dot(px,hitY,5,'#4488ff');dot(px,hitY,3,'#88bbff');
+    }
+  }
+
+  dot(hitX,hitY,7,'#ffee00');dot(hitX,hitY,3,'#fff');
+
+  const tLen=70;
+  const tNorm=Math.sqrt(1+fpHit*fpHit);
+  const tdx=1/tNorm, tdy=-fpHit/tNorm;
+  const ndx=-tdy, ndy=tdx;
+  const normalSign=(ndy<0)?1:-1;
+  const nfx=ndx*normalSign, nfy=ndy*normalSign;
+
+  if(step>=2 || step===6){
+    ctx.strokeStyle='#ffaa00';ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(hitX-tdx*tLen,hitY-tdy*tLen);
+    ctx.lineTo(hitX+tdx*tLen,hitY+tdy*tLen);
+    ctx.stroke();
+    txt('tangent',hitX+tdx*tLen+10,hitY+tdy*tLen,'#ffaa00','left','11px monospace');
+
+    const nLen=80;
+    ctx.strokeStyle='#fff';ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(hitX,hitY);ctx.lineTo(hitX+nfx*nLen,hitY+nfy*nLen);ctx.stroke();
+    drawArrow(hitX,hitY,hitX+nfx*nLen,hitY+nfy*nLen,'#fff',2);
+    txt('normal (n)',hitX+nfx*nLen+10,hitY+nfy*nLen-5,'#fff','left','11px monospace');
+
+    const arcR=35;
+    ctx.strokeStyle='#ff8844';ctx.lineWidth=2;
+    ctx.beginPath();
+    const startA=0;
+    const endA=-beta;
+    if(Math.abs(beta)>0.02){
+      ctx.arc(hitX,hitY,arcR,endA,startA);
+      ctx.stroke();
+      const midA=(startA+endA)/2;
+      txt(`β = ${(beta*180/Math.PI).toFixed(1)}°`,
+        hitX+arcR*1.5*Math.cos(midA),hitY+arcR*1.5*Math.sin(midA)-2,
+        '#ff8844','center','13px monospace');
+    }
+  }
+
+  if(step>=3 || step===6){
+    const normalAngle=Math.atan2(nfy,nfx);
+    const d_in_x=1, d_in_y=0;
+    const dotDN=d_in_x*nfx+d_in_y*nfy;
+    const ref_x=d_in_x-2*dotDN*nfx;
+    const ref_y=d_in_y-2*dotDN*nfy;
+    const refLen=120;
+    ctx.strokeStyle='#ff4444';ctx.lineWidth=2.5;
+    ctx.beginPath();ctx.moveTo(hitX,hitY);
+    ctx.lineTo(hitX+ref_x*refLen,hitY+ref_y*refLen);ctx.stroke();
+    drawArrow(hitX,hitY,hitX+ref_x*refLen,hitY+ref_y*refLen,'#ff4444',2.5);
+    txt('Reflected',hitX+ref_x*refLen+10,hitY+ref_y*refLen-10,'#ff4444','left','11px monospace');
+
+    if(particlePhase>1.5){
+      const pp=(particlePhase-1.5)/1.5;
+      const px=hitX+ref_x*refLen*pp, py=hitY+ref_y*refLen*pp;
+      dot(px,py,5,'#ff4444');dot(px,py,3,'#ff8888');
+    }
+
+    if(step>=3){
+      const nLen2=60;
+      const incA=Math.atan2(0,1);
+      const nA=Math.atan2(nfy,nfx);
+      const refA=Math.atan2(ref_y,ref_x);
+      const arcR2=45;
+      ctx.strokeStyle='#44ff8888';ctx.lineWidth=1.5;
+      ctx.beginPath();
+      const a1=Math.min(nA,incA), a2=Math.max(nA,incA);
+      ctx.arc(hitX,hitY,arcR2,a1,a2);
+      ctx.stroke();
+      txt('α',hitX+arcR2*Math.cos((nA+incA)/2)*1.2+5,
+        hitY+arcR2*Math.sin((nA+incA)/2)*1.2,'#44ff88','center','12px monospace');
+      ctx.strokeStyle='#ff888888';ctx.lineWidth=1.5;
+      ctx.beginPath();
+      const ra1=Math.min(nA,refA), ra2=Math.max(nA,refA);
+      ctx.arc(hitX,hitY,arcR2+5,ra1,ra2);
+      ctx.stroke();
+      txt('α',hitX+(arcR2+15)*Math.cos((nA+refA)/2),
+        hitY+(arcR2+15)*Math.sin((nA+refA)/2),'#ff8888','center','12px monospace');
+    }
+
+    if(step>=4 || step===6){
+      const refA=Math.atan2(ref_y,ref_x);
+      const arcR3=70;
+      ctx.strokeStyle='#ffee00';ctx.lineWidth=2.5;
+      ctx.beginPath();
+      if(refA<0) ctx.arc(hitX,hitY,arcR3,refA,0);
+      else ctx.arc(hitX,hitY,arcR3,0,refA);
+      ctx.stroke();
+      txt(`χ = 2β = ${(chi*180/Math.PI).toFixed(1)}°`,
+        hitX+arcR3*Math.cos(refA/2)*1.15+30,
+        hitY+arcR3*Math.sin(refA/2)*1.15-5,
+        '#ffee00','left','14px monospace');
+      dashed(hitX,hitY,hitX+100,hitY,'#4488ff44',1);
+    }
+  }
+
+  if(step===1 || step===6){
+    const slopeLen=50;
+    dashed(hitX,hitY,hitX+slopeLen,hitY,'#ff880044',1);
+    dashed(hitX+slopeLen,hitY,hitX+slopeLen,hitY-fpHit*slopeLen,'#ff880088',1);
+    txt('1',hitX+slopeLen/2,hitY+12,'#ff8800','center','10px monospace');
+    txt(`f'=${fpHit.toFixed(2)}`,hitX+slopeLen+5,hitY-fpHit*slopeLen/2,'#ff8800','left','10px monospace');
+  }
+
+  if(step>=5 || step===6){
+    const plotX=30, plotY=H*0.65, plotW=W-60, plotH=H*0.28;
+    ctx.strokeStyle='#444';ctx.lineWidth=1;
+    ctx.strokeRect(plotX,plotY,plotW,plotH);
+    txt('dσ/dΩ',plotX-5,plotY-8,'#888','right','11px monospace');
+    txt('χ',plotX+plotW+12,plotY+plotH,'#888','left','11px monospace');
+
+    if(func===0){
+      const chiMax=2*Math.atan(c/a);
+      let maxDS=0;
+      for(let i=1;i<=200;i++){
+        const ch=0.01+chiMax*i/200;
+        const ds=a*a/(4*Math.cos(ch/2)**2);
+        if(isFinite(ds)) maxDS=Math.max(maxDS,ds);
+      }
+      ctx.strokeStyle='#4fc3f7';ctx.lineWidth=2.5;
+      ctx.beginPath();let on=false;
+      for(let i=1;i<=300;i++){
+        const ch=0.01+chiMax*i/300;
+        const ds=a*a/(4*Math.cos(ch/2)**2);
+        if(!isFinite(ds)){on=false;continue;}
+        const px=plotX+(ch/chiMax)*plotW*0.9;
+        const py=plotY+plotH-(ds/maxDS)*plotH*0.85;
+        if(!on){ctx.moveTo(px,py);on=true;}else ctx.lineTo(px,py);
+      }
+      ctx.stroke();
+      txt(`dσ/dΩ = a² / (4cos²(χ/2))`,plotX+plotW*0.5,plotY-8,'#4fc3f7','center','12px monospace');
+
+      const px=plotX+(chi/chiMax)*plotW*0.9;
+      const ds=a*a/(4*Math.cos(chi/2)**2);
+      const py=plotY+plotH-(ds/maxDS)*plotH*0.85;
+      if(isFinite(py)){
+        dot(px,py,7,'#ffee00');
+        dashed(px,plotY+plotH,px,py,'#ffee0044',1);
+        txt(`χ=${(chi*180/Math.PI).toFixed(1)}°`,px,plotY+plotH+14,'#ffee00','center','10px monospace');
+      }
+      txt('0',plotX,plotY+plotH+14,'#666','center','10px monospace');
+      txt(`${(chiMax*180/Math.PI).toFixed(0)}°`,plotX+plotW*0.9,plotY+plotH+14,'#666','center','10px monospace');
+    } else {
+      const chiMax=2*Math.atan((c/a)*(c/a));
+      if(chiMax>0.02){
+        let maxDS=0;
+        for(let i=1;i<=200;i++){
+          const ch=0.01+chiMax*i/200;
+          const sqt=Math.sqrt(Math.tan(ch/2));
+          const bv=c-a*sqt;
+          if(bv<=0)continue;
+          const ds=Math.abs(a*a-c*a/sqt)/(2*Math.sin(ch)*(1+Math.cos(ch)));
+          if(isFinite(ds)) maxDS=Math.max(maxDS,ds);
+        }
+        ctx.strokeStyle='#4fc3f7';ctx.lineWidth=2.5;
+        ctx.beginPath();let on=false;
+        for(let i=1;i<=300;i++){
+          const ch=0.01+chiMax*i/300;
+          const sqt=Math.sqrt(Math.tan(ch/2));
+          const bv=c-a*sqt;
+          if(bv<=0||!isFinite(bv)){on=false;continue;}
+          const ds=Math.abs(a*a-c*a/sqt)/(2*Math.sin(ch)*(1+Math.cos(ch)));
+          if(!isFinite(ds)){on=false;continue;}
+          const px=plotX+(ch/chiMax)*plotW*0.9;
+          const py=plotY+plotH-(ds/Math.max(maxDS,0.001))*plotH*0.85;
+          if(!on){ctx.moveTo(px,py);on=true;}else ctx.lineTo(px,py);
+        }
+        ctx.stroke();
+        if(chi>0&&chi<chiMax){
+          const px=plotX+(chi/chiMax)*plotW*0.9;
+          dot(px,plotY+plotH-20,6,'#ffee00');
+        }
+      }
+      txt(`b = c − a√tan(χ/2)`,plotX+plotW*0.5,plotY-8,'#4fc3f7','center','12px monospace');
+    }
+  }
+
+  const formulaY=H-25;
+  ctx.fillStyle='#222';ctx.fillRect(0,formulaY-18,W,36);
+  txt("tan(χ/2) = tan(β) = f'(z)   |   b = f(z)   |   χ = 2β   |   dσ/dΩ = (b/sinχ)|db/dχ|  [Eq.43]",
+    W/2,formulaY,'#ce93d8','center','12px monospace');
+
+  const info=document.getElementById('info');
+  info.innerHTML=
+    `<span class="lbl">b = </span><span class="v">${bAbs.toFixed(3)}</span>  <span class="lbl">z_hit = </span><span class="v">${zHit.toFixed(3)}</span>\n`+
+    `<span class="lbl">f(z) = </span><span class="v">${fHit.toFixed(3)}</span>  <span class="lbl">f'(z) = </span><span class="v">${fpHit.toFixed(3)}</span>\n`+
+    `<span class="lbl">β = </span><span class="v">${(beta*180/Math.PI).toFixed(1)}°</span>  <span class="lbl">tan(β) = </span><span class="v">${Math.tan(beta).toFixed(3)}</span>\n`+
+    `<span class="lbl">χ = 2β = </span><span class="v">${(chi*180/Math.PI).toFixed(1)}°</span>\n`+
+    (func===0?`<span class="lbl">dσ/dΩ = </span><span class="v">${(a*a/(4*Math.cos(chi/2)**2)).toFixed(3)}</span>  <span class="lbl">= a²/(4cos²(χ/2))</span>`:'');
+}
+
+// ============================================================
+// NEW DRAW (steps 7-11)
+// ============================================================
+
+// Rutherford scattering angle as a function of b
+// repulsive: χ = 2*arctan(k/(2E*b))
+// attractive: particle is pulled in, scattered forward, use negative deflection
+function rutherfordChi(b, k, E, attractive){
+  if(b<=0) return attractive ? 0 : Math.PI;
+  const cotArg = k / (2*E*b);
+  let chi = 2*Math.atan(cotArg);
+  if(attractive) chi = -chi; // attractive scatters forward (negative deflection)
+  return chi;
+}
+
+// b from chi (inverse for repulsive)
+function bFromChi(chi, k, E){
+  if(chi<=0 || chi>=Math.PI) return Infinity;
+  return (k/(2*E)) / Math.tan(chi/2);
+}
+
+// dσ/dΩ for Rutherford (repulsive)
+function rutherfordDsdo(chi, k, E){
+  const s4 = Math.sin(chi/2);
+  if(Math.abs(s4)<1e-10) return Infinity;
+  return (k/(4*E))**2 / (s4**4);
+}
+
+// Compute a hyperbolic trajectory for Coulomb scattering
+// Returns array of {x,y} in physical units centered at origin
+// attractive: sign of k
+function computeTrajectory(b, k, E, attractive, npts){
+  // For Coulomb: orbit equation 1/r = (mk/L²)(1 + ε cos(θ-θ₀))
+  // L = b*v = b*sqrt(2E/m), set m=1
+  // L = b*sqrt(2E)
+  // p = L²/|k| = b²*2E/|k|   (semi-latus rectum of hyperbola)
+  // ε = sqrt(1 + (2E*b²*2E)/(k²)) = sqrt(1 + (2EL/k)²)
+  // For repulsive: 1/r = (1/p)(ε cos(θ) - 1)  -- asymptotes at cos(θ_a)=1/ε
+  // For attractive: 1/r = (1/p)(ε cos(θ) + 1)
+  if(b<=0) return [];
+  const L2 = b*b*2*E;       // L² (m=1)
+  const absk = Math.abs(k);
+  const p = L2/absk;         // semi-latus rectum
+  const epsilon = Math.sqrt(1 + (2*E*L2)/(absk*absk)); // eccentricity > 1 for hyperbola
+
+  const pts=[];
+  // For repulsive (k>0): orbit in polar (r,θ) from deflecting center at origin
+  // 1/r = (1/p)(ε cos(θ) - 1), valid when r>0 => ε cos(θ) > 1 => θ ∈ (-θ_a, θ_a) where θ_a=arccos(1/ε)
+  // The particle comes from -∞ along one asymptote and exits along the other
+  // Asymptote angle: θ_a = arccos(1/ε)
+  // For attractive (k<0): 1/r = (1/p)(ε cos(θ) + 1), valid for all θ where r>0
+  // θ_a = π - arccos(1/ε)
+
+  const thetaA = Math.acos(1/epsilon); // half-opening angle of hyperbola
+  let th1, th2;
+  if(!attractive){
+    // repulsive: particle trajectory from θ = -(π - thetaA + 0.01) to +(π - thetaA - 0.01)
+    // mapped to physical: comes from +x direction
+    th1 = -(Math.PI - thetaA - 0.01);
+    th2 = +(Math.PI - thetaA - 0.01);
+  } else {
+    // attractive: particle curves toward scatterer
+    th1 = -(Math.PI - thetaA - 0.01);
+    th2 = +(Math.PI - thetaA - 0.01);
+  }
+
+  for(let i=0;i<=npts;i++){
+    const theta = th1 + (th2-th1)*i/npts;
+    let rInv;
+    if(!attractive){
+      rInv = (epsilon*Math.cos(theta) - 1)/p;
+    } else {
+      rInv = (epsilon*Math.cos(theta) + 1)/p;
+    }
+    if(rInv <= 0) continue;
+    const r = 1/rInv;
+    if(r > 80) continue; // clip very large r
+    // The orbit is in the plane. We need to orient it so the incoming direction is horizontal.
+    // The incoming asymptote for repulsive is at angle (π - thetaA) from +x in the orbit frame.
+    // We rotate so that the incoming direction aligns with -x (coming from left)
+    let orientAngle;
+    if(!attractive){
+      // asymptote: at theta = -(π-thetaA), particle comes from large +r along that direction
+      // We want that direction to be along -x (i.e. at angle π)
+      // so we rotate by: π - (π - thetaA) = thetaA... let's compute directly
+      // actual asymptote direction = theta_a = (π - thetaA) in orbit frame
+      // we want that to point left (angle π in screen frame)
+      orientAngle = Math.PI - (Math.PI - thetaA); // = thetaA
+      // incoming is at theta=-(π-thetaA) in orbit frame → world angle: -(π-thetaA) + orientAngle
+      // = -(π-thetaA) + thetaA = 2*thetaA - π
+      // for repulsive, incoming comes from the left so should be at angle π
+      // set orientAngle = π + (π-thetaA) = 2π - thetaA, so orbit theta + orient = π when theta=-(π-thetaA)
+      orientAngle = Math.PI + (Math.PI - thetaA); // 2π - thetaA
+    } else {
+      orientAngle = Math.PI + (Math.PI - thetaA);
+    }
+    const worldAngle = theta + orientAngle;
+    const x = r * Math.cos(worldAngle);
+    const y = r * Math.sin(worldAngle);
+    pts.push({x,y});
+  }
+  return pts;
+}
+
+function drawNew(subStep){
+  // subStep: 0=what, 1=why, 2=repulsive, 3=attractive, 4=compare
+  const {k,E,nTraj,animPhase}=st;
+
+  if(subStep===0) drawDsdoWhat();
+  else if(subStep===1) drawDsdoWhy();
+  else if(subStep===2) drawDsdoScattering(false);
+  else if(subStep===3) drawDsdoScattering(true);
+  else if(subStep===4) drawDsdoCompare();
+
+  // Bottom formula bar
+  const formulaY=H-25;
+  ctx.fillStyle='#222';ctx.fillRect(0,formulaY-18,W,36);
+  txt('dσ/dΩ = (b/sinχ)|db/dχ|   |   Rutherford: dσ/dΩ = (k/4E)² / sin⁴(χ/2)',
+    W/2,formulaY,'#ce93d8','center','12px monospace');
+}
+
+// ---- Step 7: What is dσ/dΩ ----
+function drawDsdoWhat(){
+  const {animPhase}=st;
+  const cx=W/2, cy=H*0.42;
+  const R=Math.min(W,H)*0.22; // scale
+
+  // Draw 3D-ish perspective of annular ring (input) on the left
+  // and cone (output) on the right, with animated particles flowing between
+
+  const ringCx=cx*0.45, ringCy=cy;
+  const coneCx=cx*1.55, coneCy=cy;
+
+  // === INPUT RING (annular dσ) ===
+  // Draw ellipse to simulate perspective
+  const b0=st.b*R*0.8;
+  const db=R*0.08;
+  const b1=b0, b2=b0+db;
+  const ry=0.3; // y-compression for perspective
+
+  // Fill ring
+  ctx.fillStyle='rgba(255,238,0,0.15)';
+  ctx.beginPath();
+  ctx.ellipse(ringCx,ringCy,b2,b2*ry,0,0,Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle='rgba(10,10,10,0.8)';
+  ctx.beginPath();
+  ctx.ellipse(ringCx,ringCy,b1,b1*ry,0,0,Math.PI*2);
+  ctx.fill();
+
+  // Outline ring
+  ctx.strokeStyle='#ffee00';ctx.lineWidth=2;
+  ctx.beginPath();ctx.ellipse(ringCx,ringCy,b2,b2*ry,0,0,Math.PI*2);ctx.stroke();
+  ctx.strokeStyle='#ffee0088';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.ellipse(ringCx,ringCy,b1,b1*ry,0,0,Math.PI*2);ctx.stroke();
+
+  // Labels
+  txt('dσ = 2π b db',ringCx,ringCy+b2*ry+20,'#ffee00','center','13px monospace');
+  txt('(שטח כניסה)',ringCx,ringCy+b2*ry+36,'#aaa','center','11px monospace');
+  // b and b+db arrows
+  ctx.strokeStyle='#ffee0088';ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(ringCx,ringCy);ctx.lineTo(ringCx+b1,ringCy);ctx.stroke();
+  txt('b',ringCx+b1/2,ringCy-8,'#ffee00','center','11px monospace');
+  ctx.beginPath();ctx.moveTo(ringCx,ringCy);ctx.lineTo(ringCx+b2,ringCy);ctx.stroke();
+  txt('b+db',ringCx+b2+4,ringCy,'#ffee0088','left','10px monospace');
+
+  // === OUTPUT CONE (dΩ) ===
+  const chi0=rutherfordChi(b0,st.k,st.E,false);
+  const chi1=Math.max(0.05,chi0-0.12);
+  const chi2=Math.min(Math.PI-0.05,chi0+0.12);
+  const coneLen=R*0.9;
+
+  // Draw two rays of the cone
+  const rayAngle1=chi1; // angle from beam axis
+  const rayAngle2=chi2;
+  const beamDir={x:1,y:0}; // beam along +x
+
+  // Cone outline in 2D (side view) — the cone opens from coneCx, coneCy
+  // ray 1: at angle chi1 above axis
+  const r1x=coneCx+coneLen*Math.cos(chi1), r1y=coneCy-coneLen*Math.sin(chi1);
+  const r2x=coneCx+coneLen*Math.cos(chi2), r2y=coneCy+coneLen*Math.sin(chi2);
+  const r1bx=coneCx+coneLen*Math.cos(chi1), r1by=coneCy+coneLen*Math.sin(chi1); // below axis
+
+  // Fill cone region
+  ctx.fillStyle='rgba(79,195,247,0.12)';
+  ctx.beginPath();
+  ctx.moveTo(coneCx,coneCy);
+  ctx.lineTo(r1x,r1y);
+  ctx.arc(coneCx,coneCy,coneLen,-(chi2),-(chi1));
+  ctx.closePath();ctx.fill();
+
+  // Cone lines
+  ctx.strokeStyle='#4fc3f7';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(coneCx,coneCy);ctx.lineTo(r1x,r1y);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(coneCx,coneCy);ctx.lineTo(r2x,r2y);ctx.stroke();
+  // Arc showing dχ
+  ctx.strokeStyle='#4fc3f7';ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(coneCx,coneCy,coneLen*0.7,-(chi2),-(chi1));ctx.stroke();
+
+  txt('dΩ = 2π sinχ dχ',coneCx,coneCy-coneLen*0.8-15,'#4fc3f7','center','13px monospace');
+  txt('(זווית יציאה)',coneCx,coneCy-coneLen*0.8+0,'#aaa','center','11px monospace');
+
+  // χ angle arc at scatterer
+  const scatterX=coneCx, scatterY=coneCy;
+  ctx.strokeStyle='#ffaa00';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.arc(scatterX,scatterY,40,-(chi2),-(chi1));ctx.stroke();
+  txt(`χ=${(chi0*180/Math.PI).toFixed(0)}°`,scatterX+50,scatterY-20,'#ffaa00','left','11px monospace');
+
+  // Beam axis line
+  ctx.strokeStyle='#444';ctx.lineWidth=1;
+  dashed(ringCx-R*0.3,ringCy,coneCx+coneLen+20,coneCy,'#444',1);
+  txt('ציר הקרן',ringCx-R*0.3-5,ringCy-10,'#555','right','10px monospace');
+
+  // === ANIMATED PARTICLES flowing from ring to cone ===
+  const nParticles=8;
+  for(let i=0;i<nParticles;i++){
+    const frac=((animPhase + i/nParticles)%1);
+    // Start: random point on ring, at angle phi
+    const phi=(i/nParticles)*Math.PI*2;
+    const bRand=b1+db*(i%2)*0.5;
+    const startX=ringCx+bRand*Math.cos(phi)*0.15; // squashed for perspective
+    const startY=ringCy+bRand*ry*Math.sin(phi);
+
+    // Mid: merge toward beam axis (scatterer)
+    const midX=ringCx+R*0.3;
+    const midY=ringCy+(startY-ringCy)*0.1;
+
+    // End: in cone
+    const chiR=chi1+(chi2-chi1)*(i/nParticles);
+    const endX=coneCx+coneLen*0.7*Math.cos(chiR);
+    const endY=coneCy-coneLen*0.7*Math.sin(chiR);
+
+    // Interpolate along path
+    let px,py;
+    if(frac<0.5){
+      const t=frac/0.5;
+      px=startX*(1-t)+midX*t;
+      py=startY*(1-t)+midY*t;
+    } else {
+      const t=(frac-0.5)/0.5;
+      px=midX*(1-t)+endX*t;
+      py=midY*(1-t)+endY*t;
+    }
+    const alpha=Math.sin(frac*Math.PI);
+    ctx.fillStyle=`rgba(255,238,0,${alpha*0.9})`;
+    ctx.beginPath();ctx.arc(px,py,3.5,0,Math.PI*2);ctx.fill();
+  }
+
+  // Central scatterer dot
+  dot(coneCx,coneCy,8,'#666');dot(coneCx,coneCy,5,'#999');
+  txt('מפזר',coneCx,coneCy+16,'#888','center','10px monospace');
+
+  // KEY formula in center
+  const midX=(ringCx+coneCx)/2;
+  ctx.fillStyle='#222';ctx.fillRect(midX-150,cy*0.05,300,52);
+  ctx.strokeStyle='#444';ctx.lineWidth=1;ctx.strokeRect(midX-150,cy*0.05,300,52);
+  txt('dσ/dΩ = dσ / dΩ',midX,cy*0.05+18,'#4fc3f7','center','14px monospace');
+  txt('= (b/sinχ) · |db/dχ|',midX,cy*0.05+38,'#ce93d8','center','14px monospace');
+
+  // Info
+  document.getElementById('info').innerHTML=
+    `<span class="lbl">b = </span><span class="v">${(b0).toFixed(2)}</span>  <span class="lbl">χ ≈ </span><span class="v">${(chi0*180/Math.PI).toFixed(1)}°</span>\n`+
+    `<span class="lbl">dσ = </span><span class="v">2π b db</span>   <span class="lbl">dΩ = </span><span class="v">2π sinχ dχ</span>`;
+}
+
+// ---- Step 8: Why the formula ----
+function drawDsdoWhy(){
+  const {k,E}=st;
+  const bVal=st.b*2.5; // use b slider for interactive exploration
+
+  // Show the b(χ) curve for Rutherford on left
+  // Show geometric meaning of db/dχ on right
+
+  const plotX=50, plotY=H*0.1, plotW=W*0.5-80, plotH=H*0.55;
+  const chiMax=Math.PI;
+  const bMax=(k/(2*E))*10; // max b to show
+
+  // Draw axes
+  ctx.strokeStyle='#555';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(plotX,plotY+plotH);ctx.lineTo(plotX+plotW,plotY+plotH);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(plotX,plotY);ctx.lineTo(plotX,plotY+plotH);ctx.stroke();
+  txt('χ (rad)',plotX+plotW/2,plotY+plotH+22,'#888','center','12px monospace');
+  txt('b',plotX-18,plotY+10,'#888','center','12px monospace');
+  txt('b(χ) — Rutherford',plotX+plotW*0.5,plotY-15,'#4fc3f7','center','13px monospace');
+
+  // Plot b(χ)
+  ctx.strokeStyle='#4fc3f7';ctx.lineWidth=2.5;
+  ctx.beginPath();let on=false;
+  let bScaleMax=0;
+  for(let i=1;i<=200;i++){
+    const chi=(Math.PI*0.02)+(chiMax-0.04)*i/200;
+    const bv=bFromChi(chi,k,E);
+    if(bv<bMax) bScaleMax=Math.max(bScaleMax,bv);
+  }
+  bScaleMax=Math.max(bScaleMax,0.1);
+
+  for(let i=1;i<=300;i++){
+    const chi=(Math.PI*0.02)+(chiMax-0.04)*i/300;
+    const bv=bFromChi(chi,k,E);
+    if(!isFinite(bv)||bv>bMax){on=false;continue;}
+    const px=plotX+((chi)/chiMax)*plotW;
+    const py=plotY+plotH-(bv/bScaleMax)*plotH*0.9;
+    if(!on){ctx.moveTo(px,py);on=true;}else ctx.lineTo(px,py);
+  }
+  ctx.stroke();
+
+  // Mark current χ on b(χ) curve
+  const chiCurrent=rutherfordChi(bVal,k,E,false);
+  const bCurrent=bFromChi(chiCurrent,k,E);
+  if(chiCurrent>0.02&&chiCurrent<chiMax&&bCurrent<bMax){
+    const px=plotX+(chiCurrent/chiMax)*plotW;
+    const py=plotY+plotH-(bCurrent/bScaleMax)*plotH*0.9;
+    dot(px,py,7,'#ffee00');
+    dashed(px,plotY+plotH,px,py,'#ffee0044',1);
+    dashed(plotX,py,px,py,'#ffee0044',1);
+    txt(`χ=${(chiCurrent*180/Math.PI).toFixed(1)}°`,px,plotY+plotH+14,'#ffee00','center','10px monospace');
+    txt(`b=${bCurrent.toFixed(2)}`,plotX-5,py,'#ffee00','right','10px monospace');
+
+    // Draw tangent at that point — slope = db/dχ
+    const dchi=0.02;
+    const bPlus=bFromChi(chiCurrent+dchi,k,E);
+    const bMinus=bFromChi(chiCurrent-dchi,k,E);
+    const dbdchi=(bPlus-bMinus)/(2*dchi);
+
+    const tangLen=60;
+    const tdx=tangLen/Math.sqrt(1+dbdchi*dbdchi/bScaleMax/bScaleMax*chiMax*chiMax);
+    const tdy=-dbdchi/bScaleMax*chiMax*tdx/plotW*plotH;
+    ctx.strokeStyle='#ff4444';ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(px-tdx,py-tdy);ctx.lineTo(px+tdx,py+tdy);
+    ctx.stroke();
+    txt('db/dχ = slope',px+tangLen+5,py+tdy,'#ff4444','left','10px monospace');
+  }
+
+  // Axis labels
+  txt('0',plotX,plotY+plotH+14,'#666','center','10px monospace');
+  txt('π',plotX+plotW,plotY+plotH+14,'#666','center','10px monospace');
+  txt('π/2',plotX+plotW/2,plotY+plotH+14,'#666','center','10px monospace');
+
+  // Right side: show dσ/dΩ plot
+  const p2X=W*0.55, p2Y=H*0.1, p2W=W*0.42-10, p2H=H*0.55;
+  ctx.strokeStyle='#555';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(p2X,p2Y+p2H);ctx.lineTo(p2X+p2W,p2Y+p2H);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(p2X,p2Y);ctx.lineTo(p2X,p2Y+p2H);ctx.stroke();
+  txt('χ',p2X+p2W/2,p2Y+p2H+22,'#888','center','12px monospace');
+  txt('dσ/dΩ',p2X-5,p2Y+10,'#888','right','12px monospace');
+  txt('dσ/dΩ = (k/4E)²/sin⁴(χ/2)',p2X+p2W*0.5,p2Y-15,'#ce93d8','center','13px monospace');
+
+  // Find max for normalization
+  let maxDs=0;
+  for(let i=5;i<=200;i++){
+    const chi=(Math.PI)*i/200;
+    const ds=rutherfordDsdo(chi,k,E);
+    if(isFinite(ds)&&ds<1e6) maxDs=Math.max(maxDs,ds);
+  }
+  maxDs=Math.max(maxDs,0.01);
+
+  ctx.strokeStyle='#ce93d8';ctx.lineWidth=2.5;
+  ctx.beginPath();on=false;
+  for(let i=3;i<=300;i++){
+    const chi=(Math.PI*0.02)+(chiMax-0.04)*i/300;
+    const ds=rutherfordDsdo(chi,k,E);
+    if(!isFinite(ds)||ds>maxDs*5){on=false;continue;}
+    const px=p2X+(chi/chiMax)*p2W;
+    const py=p2Y+p2H-(ds/maxDs)*p2H*0.9;
+    if(!on){ctx.moveTo(px,py);on=true;}else ctx.lineTo(px,py);
+  }
+  ctx.stroke();
+
+  // Mark current
+  if(chiCurrent>0.1&&chiCurrent<chiMax){
+    const ds=rutherfordDsdo(chiCurrent,k,E);
+    if(ds<maxDs*5&&isFinite(ds)){
+      const px=p2X+(chiCurrent/chiMax)*p2W;
+      const py=p2Y+p2H-(ds/maxDs)*p2H*0.9;
+      dot(px,py,7,'#ffee00');
+      txt(`dσ/dΩ = ${ds.toFixed(2)}`,px+10,py-10,'#ffee00','left','10px monospace');
+    }
+  }
+
+  // Annotations: χ→0 divergence
+  txt('→∞ כאשר χ→0',p2X+15,p2Y+25,'#ff6666','left','10px monospace');
+  txt('(הרבה פיזור קדמי)',p2X+15,p2Y+38,'#ff666688','left','10px monospace');
+
+  // Axis ticks
+  txt('0',p2X,p2Y+p2H+14,'#666','center','10px monospace');
+  txt('π/2',p2X+p2W/2,p2Y+p2H+14,'#666','center','10px monospace');
+  txt('π',p2X+p2W,p2Y+p2H+14,'#666','center','10px monospace');
+
+  document.getElementById('info').innerHTML=
+    `<span class="lbl">b = </span><span class="v">${bCurrent.toFixed(3)}</span>  `+
+    `<span class="lbl">χ = </span><span class="v">${(chiCurrent*180/Math.PI).toFixed(1)}°</span>\n`+
+    `<span class="lbl">dσ/dΩ = </span><span class="v">${rutherfordDsdo(chiCurrent,k,E).toFixed(3)}</span>\n`+
+    `<span class="lbl">k/(2E) = </span><span class="v">${(k/(2*E)).toFixed(3)}</span>`;
+}
+
+// ---- Steps 9 & 10: Scattering visualization (repulsive or attractive) ----
+function drawDsdoScattering(attractive){
+  const {k,E,nTraj,animPhase}=st;
+
+  // Layout: left half = trajectories, right half = dσ/dΩ plot
+  const trajCx=W*0.32, trajCy=H*0.48;
+  const sc=Math.min(W*0.08,H*0.09); // pixels per unit
+
+  const bMax=(k/(2*E))*8; // max impact parameter to show
+  const bStep=bMax/(nTraj);
+
+  // Scatterer
+  dot(trajCx,trajCy,12,'#444');dot(trajCx,trajCy,8,'#666');dot(trajCx,trajCy,4,'#888');
+  txt('V(r)',trajCx,trajCy+22,'#888','center','10px monospace');
+
+  // Incoming beam arrow (left side)
+  ctx.strokeStyle='#33aaff44';ctx.lineWidth=1;
+  for(let i=0;i<nTraj;i++){
+    const b=bStep*(i+0.5);
+    const by=trajCy-b*sc;
+    const startX=trajCx-bMax*sc-30;
+    dashed(startX,by,trajCx-8*sc,by,'#33aaff22',1);
+  }
+  drawArrow(trajCx-bMax*sc-30,trajCy,trajCx-bMax*sc+20,trajCy,'#33aaff',1.5);
+  txt('קרן נכנסת',trajCx-bMax*sc-10,trajCy-18,'#33aaff','center','10px monospace');
+
+  // Draw trajectories
+  for(let i=0;i<nTraj;i++){
+    const t=i/(nTraj-1);
+    const b=bStep*(i+0.5);
+    const color=rainbowColor(t,0.8);
+
+    const pts=computeTrajectory(b,k,E,attractive,150);
+    if(pts.length<2)continue;
+
+    ctx.strokeStyle=color;ctx.lineWidth=1.8;
+    ctx.beginPath();
+    let started=false;
+    for(const p of pts){
+      const sx=trajCx+p.x*sc, sy=trajCy-p.y*sc;
+      if(sx<-50||sx>W+50||sy<-50||sy>H+50){started=false;continue;}
+      if(!started){ctx.moveTo(sx,sy);started=true;}else ctx.lineTo(sx,sy);
+    }
+    ctx.stroke();
+
+    // Animated particle on trajectory
+    const phase=((animPhase*1.2)+t)%1;
+    const idx=Math.floor(phase*(pts.length-1));
+    if(idx<pts.length){
+      const p=pts[idx];
+      const sx=trajCx+p.x*sc, sy=trajCy-p.y*sc;
+      if(sx>-10&&sx<W+10&&sy>-10&&sy<H+10){
+        ctx.fillStyle=color;
+        ctx.beginPath();ctx.arc(sx,sy,3.5,0,Math.PI*2);ctx.fill();
+      }
+    }
+  }
+
+  // B scale bar
+  ctx.strokeStyle='#555';ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(trajCx-bMax*sc-30,trajCy);ctx.lineTo(trajCx-bMax*sc-30,trajCy-bMax*sc);ctx.stroke();
+  txt('b_max',trajCx-bMax*sc-50,trajCy-bMax*sc/2,'#555','right','10px monospace');
+
+  // === dσ/dΩ PLOT (right side) ===
+  const pX=W*0.62, pY=H*0.1, pW=W*0.36-10, pH=H*0.7;
+
+  ctx.strokeStyle='#333';ctx.lineWidth=1;
+  ctx.strokeRect(pX,pY,pW,pH);
+  ctx.strokeStyle='#333';ctx.lineWidth=0.5;
+  // Horizontal grid lines
+  for(let g=0;g<=4;g++){
+    const gy=pY+pH*g/4;
+    ctx.beginPath();ctx.moveTo(pX,gy);ctx.lineTo(pX+pW,gy);ctx.stroke();
+  }
+
+  txt(attractive?'dσ/dΩ — מושך':'dσ/dΩ — דוחה',pX+pW/2,pY-14,'#4fc3f7','center','13px monospace');
+  txt('χ',pX+pW+12,pY+pH,'#888','left','11px monospace');
+  txt('dσ/dΩ',pX-5,pY-3,'#888','right','11px monospace');
+
+  // Compute max for normalization
+  let maxDs=0;
+  const N=300;
+  const chiVals=[];
+  for(let i=2;i<=N;i++){
+    const chi=(Math.PI*0.02)+(Math.PI-0.04)*i/N;
+    let ds;
+    if(!attractive){
+      ds=rutherfordDsdo(chi,k,E);
+    } else {
+      // For attractive: same formula but deflects forward
+      // b = (k/2E)*cot(χ/2) still, but the range of χ is from 0 to π
+      // For simplicity, use same Rutherford formula (magnitude of deflection is the same)
+      ds=rutherfordDsdo(chi,k,E);
+    }
+    chiVals.push({chi,ds});
+    if(isFinite(ds)&&ds<1e8) maxDs=Math.max(maxDs,ds);
+  }
+  maxDs=Math.max(maxDs,0.01);
+
+  ctx.strokeStyle=attractive?'#ff6666':'#4fc3f7';ctx.lineWidth=2.5;
+  ctx.beginPath();let on=false;
+  for(const {chi,ds} of chiVals){
+    if(!isFinite(ds)||ds>maxDs*8){on=false;continue;}
+    const px=pX+(chi/Math.PI)*pW;
+    const py=pY+pH-(ds/maxDs)*pH*0.9;
+    if(py<pY-5){on=false;continue;}
+    if(!on){ctx.moveTo(px,py);on=true;}else ctx.lineTo(px,py);
+  }
+  ctx.stroke();
+
+  // Axis ticks
+  txt('0',pX,pY+pH+14,'#666','center','10px monospace');
+  txt('π/2',pX+pW/2,pY+pH+14,'#666','center','10px monospace');
+  txt('π',pX+pW,pY+pH+14,'#666','center','10px monospace');
+
+  // Formula annotation
+  txt('~ 1/sin⁴(χ/2)',pX+pW*0.5,pY+pH*0.3,'#888','center','11px monospace');
+
+  // Divergence at χ→0 annotation
+  ctx.fillStyle='#ff666688';
+  ctx.font='10px monospace';
+  ctx.textAlign='left';
+  ctx.fillText('→∞',pX+3,pY+20);
+
+  // Info panel
+  const bVis=st.b*bMax;
+  const chiVis=rutherfordChi(bVis,k,E,attractive);
+  const dsVis=rutherfordDsdo(Math.abs(chiVis),k,E);
+  document.getElementById('info').innerHTML=
+    `<span class="lbl">${attractive?'מושך':'דוחה'} | k = </span><span class="v">${k.toFixed(2)}</span>  `+
+    `<span class="lbl">E = </span><span class="v">${E.toFixed(2)}</span>\n`+
+    `<span class="lbl">b_slider = </span><span class="v">${bVis.toFixed(2)}</span>  `+
+    `<span class="lbl">χ = </span><span class="v">${(chiVis*180/Math.PI).toFixed(1)}°</span>\n`+
+    `<span class="lbl">dσ/dΩ = </span><span class="v">${isFinite(dsVis)?dsVis.toFixed(3):'∞'}</span>\n`+
+    `<span class="lbl">k/(2E) = </span><span class="v">${(k/(2*E)).toFixed(3)}</span>`;
+}
+
+// ---- Step 11: Comparison side-by-side ----
+function drawDsdoCompare(){
+  const {k,E,nTraj,animPhase}=st;
+
+  // Left half: repulsive trajectories
+  // Right half: attractive trajectories
+  // Bottom: dσ/dΩ comparison plot
+
+  const trajH=H*0.55;
+  const leftCx=W*0.22, rightCx=W*0.72, trajCy=trajH*0.52;
+  const sc=Math.min(W*0.07,H*0.07);
+  const bMax=(k/(2*E))*5;
+  const bStep=bMax/nTraj;
+
+  // Divider
+  ctx.strokeStyle='#333';ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(W/2,0);ctx.lineTo(W/2,trajH);ctx.stroke();
+
+  // Labels
+  txt('דוחה (Repulsive)',leftCx,22,'#4fc3f7','center','14px monospace');
+  txt('V(r) = +k/r',leftCx,38,'#4fc3f780','center','12px monospace');
+  txt('מושך (Attractive)',rightCx,22,'#ff6666','center','14px monospace');
+  txt('V(r) = -k/r',rightCx,38,'#ff666680','center','12px monospace');
+
+  // Draw scatterers
+  dot(leftCx,trajCy,10,'#444');dot(leftCx,trajCy,6,'#4fc3f7');
+  dot(rightCx,trajCy,10,'#444');dot(rightCx,trajCy,6,'#ff6666');
+
+  // Draw trajectories for both
+  for(let i=0;i<nTraj;i++){
+    const t=i/(nTraj-1);
+    const b=bStep*(i+0.5);
+    const color=rainbowColor(t,0.8);
+    const phase=((animPhase*1.2)+t)%1;
+
+    // Repulsive
+    const ptsR=computeTrajectory(b,k,E,false,120);
+    if(ptsR.length>=2){
+      ctx.strokeStyle=color;ctx.lineWidth=1.5;
+      ctx.beginPath();let started=false;
+      for(const p of ptsR){
+        const sx=leftCx+p.x*sc, sy=trajCy-p.y*sc;
+        if(sx<0||sx>W/2-5||sy<0||sy>trajH){started=false;continue;}
+        if(!started){ctx.moveTo(sx,sy);started=true;}else ctx.lineTo(sx,sy);
+      }
+      ctx.stroke();
+      // Particle
+      const idx=Math.floor(phase*(ptsR.length-1));
+      if(idx<ptsR.length){
+        const p=ptsR[idx];
+        const sx=leftCx+p.x*sc, sy=trajCy-p.y*sc;
+        if(sx>0&&sx<W/2-5&&sy>0&&sy<trajH){
+          ctx.fillStyle=color;ctx.beginPath();ctx.arc(sx,sy,3,0,Math.PI*2);ctx.fill();
+        }
+      }
+    }
+
+    // Attractive
+    const ptsA=computeTrajectory(b,k,E,true,120);
+    if(ptsA.length>=2){
+      ctx.strokeStyle=color;ctx.lineWidth=1.5;
+      ctx.beginPath();let started=false;
+      for(const p of ptsA){
+        const sx=rightCx+p.x*sc, sy=trajCy-p.y*sc;
+        if(sx<W/2+5||sx>W-5||sy<0||sy>trajH){started=false;continue;}
+        if(!started){ctx.moveTo(sx,sy);started=true;}else ctx.lineTo(sx,sy);
+      }
+      ctx.stroke();
+      // Particle
+      const idx=Math.floor(phase*(ptsA.length-1));
+      if(idx<ptsA.length){
+        const p=ptsA[idx];
+        const sx=rightCx+p.x*sc, sy=trajCy-p.y*sc;
+        if(sx>W/2+5&&sx<W-5&&sy>0&&sy<trajH){
+          ctx.fillStyle=color;ctx.beginPath();ctx.arc(sx,sy,3,0,Math.PI*2);ctx.fill();
+        }
+      }
+    }
+  }
+
+  // === BOTTOM: Combined dσ/dΩ plot ===
+  const pX=40, pY=trajH+10, pW=W-80, pH=H-trajH-55;
+
+  ctx.strokeStyle='#333';ctx.lineWidth=1;
+  ctx.strokeRect(pX,pY,pW,pH);
+  txt('dσ/dΩ — השוואה',pX+pW/2,pY-14,'#aaa','center','13px monospace');
+  txt('χ',pX+pW+12,pY+pH,'#888','left','11px monospace');
+
+  // Find max
+  let maxDs=0;
+  for(let i=3;i<=200;i++){
+    const chi=(Math.PI*0.03)+(Math.PI-0.06)*i/200;
+    const ds=rutherfordDsdo(chi,k,E);
+    if(isFinite(ds)&&ds<1e7) maxDs=Math.max(maxDs,ds);
+  }
+  maxDs=Math.max(maxDs,0.01);
+
+  // Repulsive curve (blue)
+  ctx.strokeStyle='#4fc3f7';ctx.lineWidth=2.5;
+  ctx.beginPath();let on=false;
+  for(let i=3;i<=300;i++){
+    const chi=(Math.PI*0.03)+(Math.PI-0.06)*i/300;
+    const ds=rutherfordDsdo(chi,k,E);
+    if(!isFinite(ds)||ds>maxDs*6){on=false;continue;}
+    const px=pX+(chi/Math.PI)*pW;
+    const py=pY+pH-(ds/maxDs)*pH*0.88;
+    if(py<pY){on=false;continue;}
+    if(!on){ctx.moveTo(px,py);on=true;}else ctx.lineTo(px,py);
+  }
+  ctx.stroke();
+
+  // Attractive curve (red) — identical magnitude for Coulomb
+  ctx.strokeStyle='#ff6666';ctx.lineWidth=2;
+  ctx.setLineDash([8,4]);
+  ctx.beginPath();on=false;
+  for(let i=3;i<=300;i++){
+    const chi=(Math.PI*0.03)+(Math.PI-0.06)*i/300;
+    const ds=rutherfordDsdo(chi,k,E); // same formula for Coulomb
+    if(!isFinite(ds)||ds>maxDs*6){on=false;continue;}
+    const px=pX+(chi/Math.PI)*pW;
+    const py=pY+pH-(ds/maxDs)*pH*0.88;
+    if(py<pY){on=false;continue;}
+    if(!on){ctx.moveTo(px,py);on=true;}else ctx.lineTo(px,py);
+  }
+  ctx.stroke();ctx.setLineDash([]);
+
+  // Legend
+  ctx.strokeStyle='#4fc3f7';ctx.lineWidth=2.5;
+  ctx.beginPath();ctx.moveTo(pX+10,pY+15);ctx.lineTo(pX+40,pY+15);ctx.stroke();
+  txt('דוחה',pX+45,pY+19,'#4fc3f7','left','11px monospace');
+  ctx.strokeStyle='#ff6666';ctx.lineWidth=2;ctx.setLineDash([8,4]);
+  ctx.beginPath();ctx.moveTo(pX+100,pY+15);ctx.lineTo(pX+130,pY+15);ctx.stroke();
+  ctx.setLineDash([]);
+  txt('מושך',pX+135,pY+19,'#ff6666','left','11px monospace');
+
+  // Axis ticks
+  txt('0',pX,pY+pH+14,'#666','center','10px monospace');
+  txt('π/2',pX+pW/2,pY+pH+14,'#666','center','10px monospace');
+  txt('π',pX+pW,pY+pH+14,'#666','center','10px monospace');
+
+  // Key insight annotation
+  txt('לשניהם: dσ/dΩ = (k/4E)²/sin⁴(χ/2)',pX+pW*0.5,pY+pH*0.15,'#88888888','center','11px monospace');
+  txt('ההבדל: כיוון הסטייה! דוחה←אחורה, מושך←קדמי',pX+pW*0.5,pY+pH*0.28,'#88888888','center','10px monospace');
+
+  document.getElementById('info').innerHTML=
+    `<span class="lbl">k = </span><span class="v">${k.toFixed(2)}</span>  `+
+    `<span class="lbl">E = </span><span class="v">${E.toFixed(2)}</span>\n`+
+    `<span class="lbl">k/(2E) = </span><span class="v">${(k/(2*E)).toFixed(3)}</span>  `+
+    `<span class="lbl">(סקאלה)</span>\n`+
+    `<span class="lbl">דוחה ומושך: |dσ/dΩ| זהה!</span>`;
+}
+
+// ===== INIT =====
+buildUI();
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
